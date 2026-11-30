@@ -18,25 +18,24 @@ package importer
 
 import "testing"
 
-func TestParseSelection(t *testing.T) {
+func TestParseVMID(t *testing.T) {
 	for _, tc := range []struct {
 		config  map[string]string
+		want    int
 		wantErr bool
-		all     bool
 	}{
-		{map[string]string{"vmid": "101"}, false, false},
-		{map[string]string{"pool": "prod"}, false, false},
-		{map[string]string{"all": ""}, false, true},
-		{map[string]string{"all": "true"}, false, true},
-		{map[string]string{}, true, false},
-		{map[string]string{"all": "false"}, true, false},
-		{map[string]string{"all": "ture"}, true, false},
-		{map[string]string{"vmid": "abc"}, true, false},
-		{map[string]string{"vmid": "101", "pool": "prod"}, true, false},
+		{map[string]string{"vmid": "101"}, 101, false},
+		{map[string]string{}, 0, true},
+		{map[string]string{"vmid": ""}, 0, true},
+		{map[string]string{"vmid": "abc"}, 0, true},
+		{map[string]string{"vmid": "0"}, 0, true},
+		{map[string]string{"pool": "prod"}, 0, true},
+		{map[string]string{"all": "true"}, 0, true},
+		{map[string]string{"vmid": "101", "pool": "prod"}, 0, true},
 	} {
-		sel, err := parseSelection(tc.config)
-		if (err != nil) != tc.wantErr || (err == nil && sel.all != tc.all) {
-			t.Errorf("%v: got %+v, %v", tc.config, sel, err)
+		got, err := parseVMID(tc.config)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("%v: got %d, %v", tc.config, got, err)
 		}
 	}
 }

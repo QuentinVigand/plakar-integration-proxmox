@@ -19,7 +19,6 @@ package proxmox
 import (
 	"context"
 	"errors"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -42,19 +41,6 @@ func TestStorageActive(t *testing.T) {
 	}
 	if storageActive("Name Type Status\nplakar plakar disabled 0 0 0 N/A\n", "plakar") || storageActive("", "plakar") {
 		t.Error("disabled or missing storage reported active")
-	}
-}
-
-func TestFilterVMIDsKeepsLocalNode(t *testing.T) {
-	resources := []vmResource{
-		{VMID: 101, Type: "qemu", Node: "pve1"},
-		{VMID: 102, Type: "lxc", Node: "pve2"},
-		{VMID: 103, Type: "lxc", Node: "pve1", Status: "unknown"},
-		{VMID: 104, Type: "storage", Node: "pve1"},
-		{VMID: 100, Type: "lxc", Node: "pve1"},
-	}
-	if got := filterVMIDs(resources, "pve1", true); !reflect.DeepEqual(got, []int{100, 101}) {
-		t.Fatalf("got %v", got)
 	}
 }
 

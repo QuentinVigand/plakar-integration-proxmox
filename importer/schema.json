@@ -5,7 +5,8 @@
   "additionalProperties": false,
   "required": [
     "location",
-    "mode"
+    "mode",
+    "vmid"
   ],
   "not": {
     "required": [
@@ -92,18 +93,8 @@
     },
     "vmid": {
       "type": "integer",
-      "description": "Backup one VM/CT by ID",
+      "description": "VM/CT to back up, one per snapshot",
       "minimum": 1
-    },
-    "pool": {
-      "type": "string",
-      "description": "Backup all VMs/CTs belonging to this pool",
-      "minLength": 1
-    },
-    "all": {
-      "type": "boolean",
-      "description": "Backup everything (not recommended)",
-      "default": false
     }
   }
 }
