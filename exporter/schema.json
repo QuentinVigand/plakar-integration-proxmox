@@ -92,7 +92,7 @@
     },
     "vmid": {
       "type": "integer",
-      "description": "VM/CT to restore from the snapshot, required at restore time",
+      "description": "Only for snapshots made with the old layout (/lxc, /qemu): VM/CT to restore. Ignored otherwise",
       "minimum": 1
     },
     "start_on_restore": {

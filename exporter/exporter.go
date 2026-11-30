@@ -127,11 +127,6 @@ func (p *ProxmoxExporter) Export(ctx context.Context, records <-chan *connectors
 
 	defer p.temp.Sweep(ctx)
 
-	if p.restoreOpts.vmid == 0 {
-		err := fmt.Errorf("missing vmid: pass -o vmid=<id> to choose the VM/CT to restore")
-		drainRecords(records, results, err)
-		return err
-	}
 	if err := p.preflight(ctx); err != nil {
 		drainRecords(records, results, err)
 		return err
@@ -139,6 +134,7 @@ func (p *ProxmoxExporter) Export(ctx context.Context, records <-chan *connectors
 
 	run := &providerRun{p: p, ctx: ctx, results: results}
 	found := false
+	legacySeen := false
 
 	sidecars := make(map[string]vmConfigSidecar)
 	poolSidecars := make(map[string]string)
@@ -158,6 +154,11 @@ func (p *ProxmoxExporter) Export(ctx context.Context, records <-chan *connectors
 		if isProviderFile(path.Base(record.Pathname)) {
 			run.handle(record)
 			continue
+		}
+
+		legacy := isLegacyPath(record.Pathname)
+		if legacy {
+			legacySeen = true
 		}
 
 		base := path.Base(record.Pathname)
@@ -180,7 +181,12 @@ func (p *ProxmoxExporter) Export(ctx context.Context, records <-chan *connectors
 			results <- record.Ok()
 			continue
 		}
-		if vmid != p.restoreOpts.vmid {
+		if legacy && p.restoreOpts.vmid == 0 {
+			_ = closeRecord(record)
+			results <- record.Error(errMissingVMID)
+			continue
+		}
+		if legacy && vmid != p.restoreOpts.vmid {
 			_ = closeRecord(record)
 			results <- record.Ok()
 			continue
@@ -251,10 +257,23 @@ func (p *ProxmoxExporter) Export(ctx context.Context, records <-chan *connectors
 		results <- resultFromRecord(pending.record, err)
 	}
 
+	if (legacySeen || run.legacy) && p.restoreOpts.vmid == 0 {
+		return errMissingVMID
+	}
 	if !found && !run.found {
-		return fmt.Errorf("no backup of VM/CT %d in this snapshot", p.restoreOpts.vmid)
+		if legacySeen || run.legacy {
+			return fmt.Errorf("no backup of VM/CT %d in this snapshot", p.restoreOpts.vmid)
+		}
+		return fmt.Errorf("no VM/CT backup in this snapshot")
 	}
 	return nil
+}
+
+var errMissingVMID = fmt.Errorf("missing vmid: this snapshot uses the old layout, pass -o vmid=<id> to choose the VM/CT to restore")
+
+// Snapshots made before "one snapshot = one VM/CT" keep their files under /lxc/ or /qemu/.
+func isLegacyPath(pathname string) bool {
+	return strings.HasPrefix(pathname, "/lxc/") || strings.HasPrefix(pathname, "/qemu/")
 }
 
 func isProviderFile(base string) bool {
@@ -267,6 +286,7 @@ type providerRun struct {
 	ctx     context.Context
 	results chan<- *connectors.Result
 	found   bool
+	legacy  bool
 	current *providerSession
 }
 
@@ -323,6 +343,16 @@ func (r *providerRun) start(dir string, record *connectors.Record) {
 	s := &providerSession{dir: dir}
 	r.current = s
 
+	legacy := isLegacyPath(dir)
+	if legacy {
+		r.legacy = true
+		if r.p.restoreOpts.vmid == 0 {
+			_ = closeRecord(record)
+			r.results <- record.Error(errMissingVMID)
+			return
+		}
+	}
+
 	var m proxmox.ProviderManifest
 	var err error
 	if record.FileInfo.Lsize > proxmox.MaxProviderManifest {
@@ -334,7 +364,7 @@ func (r *providerRun) start(dir string, record *connectors.Record) {
 			m, err = proxmox.ParseProviderManifest(data)
 		}
 	}
-	if err == nil && m.VMID != r.p.restoreOpts.vmid {
+	if err == nil && legacy && m.VMID != r.p.restoreOpts.vmid {
 		r.results <- record.Ok()
 		return
 	}
