@@ -43,31 +43,28 @@ Plakar must run as `root` on the node.
 
 ## Choosing what to back up
 
-Pass exactly one of these to `plakar backup`:
+`plakar backup -o vmid=<id>` backs up one VM or CT: one snapshot holds exactly one guest. To back
+up several guests, run one backup per guest, for example from a scheduler.
 
-| Option | Backs up |
-|---|---|
-| `-o vmid=<id>` | one VM or CT |
-| `-o pool=<name>` | every VM and CT of the pool |
-| `-o all=true` | every VM and CT |
-
-Only guests running on the node Plakar connects to are backed up. In a cluster, back up each node
-from its own source. Guests of a pool that run on another node are skipped with a warning.
+Only guests running on the node Plakar connects to can be backed up. In a cluster, back up each
+node from its own source.
 
 ## Restoring
 
-A restore brings back one VM or CT, chosen with `-o vmid=<id>` (required), whatever the snapshot
-holds. It never overwrites an existing VM or CT unless you ask for it.
+A restore brings back the VM or CT held by the snapshot. It never overwrites an existing VM or CT
+unless you ask for it. `-o vmid=<id>` is only needed for snapshots made with the old layout (see
+[Snapshot layout](#snapshot-layout)), which may hold several guests; it has no effect on other
+snapshots.
 
 ```bash
-# VM 101, out of a vmid, pool or all snapshot
-$ plakar at /var/backups restore -o vmid=101 -to @pve-restore <snapid>
+# Restore the guest of the snapshot
+$ plakar at /var/backups restore -to @pve-restore <snapid>
 
 # Restore and start it
-$ plakar at /var/backups restore -o vmid=101 -o start_on_restore=true -to @pve-restore <snapid>
+$ plakar at /var/backups restore -o start_on_restore=true -to @pve-restore <snapid>
 
 # Restore under another VMID, on another storage
-$ plakar at /var/backups restore -o vmid=101 -o newid=201 -o storage=local-lvm -to @pve-restore <snapid>
+$ plakar at /var/backups restore -o newid=201 -o storage=local-lvm -to @pve-restore <snapid>
 
 # Restore a copy while the original still runs on the same network: new MAC addresses
 $ plakar at /var/backups restore -o vmid=101 -o newid=201 -o unique=true -to @pve-restore <snapid>
@@ -83,7 +80,7 @@ $ plakar at /var/backups restore -o vmid=101 -o force_vm_restore=true -to @pve-r
 
 | Option | Default | Effect |
 |---|---|---|
-| `vmid` | required | the VM/CT to restore from the snapshot |
+| `vmid` | none | old-layout snapshots only: the VM/CT to restore from the snapshot, ignored otherwise |
 | `force_vm_restore` | `false` | replace an existing VM/CT: stops it, destroys its disks and config (see the warning above) |
 | `start_on_restore` | `false` | start the VM/CT once restored |
 | `newid` | source VMID | restore under another VMID |
@@ -123,14 +120,18 @@ Dumps are never compressed by Proxmox: Plakar deduplicates and compresses them i
 ## Snapshot layout
 
 ```
-/lxc/<vmid>_<name>/vzdump-lxc-<vmid>-<time>.tar            container dump
-/lxc/<vmid>_<name>/vzdump-lxc-<vmid>-<time>.tar_lxc.conf   its config
-/lxc/<vmid>_<name>/vzdump-lxc-<vmid>-<time>.tar_pool.conf  its pool, if any
-/qemu/<vmid>_<name>/manifest.json              VM config, firewall, pool, disk sizes
-/qemu/<vmid>_<name>/vm-<device>.raw             one raw image per disk, e.g. vm-drive-scsi0.raw
+/vzdump-lxc-<vmid>-<time>.tar            container dump
+/vzdump-lxc-<vmid>-<time>.tar_lxc.conf   its config
+/vzdump-lxc-<vmid>-<time>.tar_pool.conf  its pool, if any
+/manifest.json                           VM config, firewall, pool, disk sizes
+/vm-<device>.raw                         one raw image per disk, e.g. vm-drive-scsi0.raw
 ```
 
+A snapshot holds one guest: a container (the first three files) or a VM (the last two).
 `<time>` is the backup start time on the machine running Plakar, as `YYYY_MM_DD-HH_MM_SS`.
+
+Older snapshots put the same files under `/lxc/<vmid>_<name>/` or `/qemu/<vmid>_<name>/` and could
+hold several guests. They can still be restored, with `-o vmid=<id>`.
 
 ## Disk space
 

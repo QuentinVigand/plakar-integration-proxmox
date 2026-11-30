@@ -4,18 +4,14 @@ How the integration works inside. For what runs on the node, see [COMMANDS.md](C
 
 ## Backup (importer)
 
-1. Read and validate the config and the selection (`vmid`, `pool` or `all`).
+1. Read and validate the config and the `vmid`.
 2. Preflight: `pvesh` and `vzdump` are present, and the connected node is read with `uname -n`.
    vzdump only backs up guests of the node it runs on, and exits 0 without doing anything for the
-   others, so the guest list is filtered to that node and a `node` option naming another node is
-   refused.
-3. List the guests with `pvesh get /cluster/resources` or `pvesh get /pools --poolid`. Guests the
-   cluster reports as `unknown` (node unreachable) are skipped with a warning.
+   others, so a guest of another node is refused, and so is a `node` option naming another node.
+3. Look up the guest with `pvesh get /cluster/resources` (type, name, pool).
 4. If a QEMU VM is selected, check PVE 8.4 or later, the `plakar` storage, and that
    `fleecing_storage` is active when set.
-5. Each guest becomes records under `/<type>/<vmid>_<name>/`. A guest that fails is reported
-   as an error entry at `/<vmid>`, and the job carries on with the others. The job only fails
-   if every guest failed.
+5. The guest becomes records at the root of the snapshot. If the backup fails, the job fails.
 
 ### Containers
 
@@ -53,8 +49,9 @@ disks, the VM's backup fails rather than missing one.
 
 ## Restore (exporter)
 
-The exporter asks for records in WalkDir (name) order, and restores the guest given by `-o vmid`
-(required); records of other guests are skipped. A guest whose target VMID already exists is refused before anything is
+The exporter asks for records in WalkDir (name) order, and restores the guest it finds. Snapshots with
+the old layout (records under `/lxc/` or `/qemu/`, possibly several guests) need `-o vmid`, and records
+of other guests are skipped; for the new layout `-o vmid` is ignored. A guest whose target VMID already exists is refused before anything is
 uploaded, unless `force_vm_restore` is set. Sidecars are collected, and LXC archives are uploaded to
 `dump_dir` (after a free-space check) and restored once every record has been read. QEMU VMs are
 restored as soon as their last disk arrives; their disks are written sparse, so there is no
