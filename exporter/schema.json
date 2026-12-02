@@ -107,7 +107,7 @@
     },
     "unique": {
       "type": "boolean",
-      "description": "Give the restored VM/CT a new identity (random MAC addresses, and a new SMBIOS UUID for QEMU). Defaults to true when newid is set, false otherwise."
+      "description": "Give the restored VM/CT a new identity (random MAC addresses, and a new SMBIOS UUID for QEMU). Ignored when newid is used"
     },
     "storage": {
       "type": "string",
