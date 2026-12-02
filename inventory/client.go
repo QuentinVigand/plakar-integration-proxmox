@@ -192,7 +192,7 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 	if err != nil {
 		return fmt.Errorf("get %s: %w", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body := io.LimitReader(resp.Body, maxResponseSize)
 	if resp.StatusCode != http.StatusOK {
