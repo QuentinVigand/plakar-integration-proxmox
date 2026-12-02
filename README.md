@@ -129,12 +129,13 @@ listed. Guests on an unreachable node are, with the `status=unknown` tag.
 It is meant for the Plakar control plane: add the inventory there, and each guest shows up as a
 resource to protect, with the importer options below already filled in.
 
-It authenticates with an API token. The `PVEAuditor` role on `/` is enough:
+It authenticates with an API token. The `PVEAuditor` role on `/` is enough. Create the token with
+privilege separation, so it only has the permissions granted to it:
 
 ```bash
 $ pveum user add plakar@pve
-$ pveum acl modify / --users plakar@pve --roles PVEAuditor
-$ pveum user token add plakar@pve inventory --privsep 0
+$ pveum user token add plakar@pve inventory --privsep 1
+$ pveum acl modify / --tokens 'plakar@pve!inventory' --roles PVEAuditor
 ```
 
 | Option | Required | Description |
