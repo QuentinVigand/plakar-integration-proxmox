@@ -25,7 +25,6 @@ import (
 
 	"github.com/PlakarKorp/kloset/connectors"
 	"github.com/PlakarKorp/kloset/objects"
-	"github.com/gillesdubois/plakar-integration-proxmox/internal/proxmox"
 )
 
 func TestIsMissingVMError(t *testing.T) {
@@ -70,18 +69,31 @@ func fileRecord(pathname, content string) *connectors.Record {
 	}
 }
 
-func TestExportRequiresVMID(t *testing.T) {
-	records := make(chan *connectors.Record, 1)
+func TestProviderRunLegacyRequiresVMID(t *testing.T) {
 	results := make(chan *connectors.Result, 1)
-	records <- fileRecord("/qemu/100_a/manifest.json", "{}")
-	close(records)
+	run := &providerRun{p: &ProxmoxExporter{}, ctx: context.Background(), results: results}
 
-	err := (&ProxmoxExporter{temp: proxmox.NewTempFiles(nil)}).Export(context.Background(), records, results)
-	if err == nil || !strings.Contains(err.Error(), "vmid") {
-		t.Fatalf("got %v", err)
+	run.handle(fileRecord("/qemu/100_a/manifest.json", "{}"))
+	if res := <-results; res.Err == nil || !strings.Contains(res.Err.Error(), "vmid") {
+		t.Fatalf("got %v", res.Err)
 	}
-	if res := <-results; res.Err == nil {
-		t.Fatal("the record must fail too")
+	if !run.legacy || run.found {
+		t.Fatalf("legacy %v, found %v", run.legacy, run.found)
+	}
+}
+
+func TestIsLegacyPath(t *testing.T) {
+	for pathname, want := range map[string]bool{
+		"/lxc/100_a/vzdump-lxc-100.tar": true,
+		"/qemu/100_a/manifest.json":     true,
+		"/vzdump-lxc-100.tar":           false,
+		"/manifest.json":                false,
+		"/vm-drive-scsi0.raw":           false,
+		"/lxcfoo/vzdump-lxc-100.tar":    false,
+	} {
+		if got := isLegacyPath(pathname); got != want {
+			t.Errorf("isLegacyPath(%q) = %v, want %v", pathname, got, want)
+		}
 	}
 }
 
@@ -114,6 +126,19 @@ func TestProviderRunDiskBeforeManifest(t *testing.T) {
 	run.handle(fileRecord("/qemu/100_a/vm-drive-scsi0.raw", "disk"))
 	if res := <-results; res.Err == nil || !strings.Contains(res.Err.Error(), "comes before") {
 		t.Fatalf("got %v", res.Err)
+	}
+}
+
+func TestProviderRunNewLayoutDiskBeforeManifest(t *testing.T) {
+	results := make(chan *connectors.Result, 1)
+	run := &providerRun{p: &ProxmoxExporter{}, ctx: context.Background(), results: results}
+
+	run.handle(fileRecord("/vm-drive-scsi0.raw", "disk"))
+	if res := <-results; res.Err == nil || !strings.Contains(res.Err.Error(), "comes before") {
+		t.Fatalf("got %v", res.Err)
+	}
+	if run.legacy {
+		t.Fatal("root-level files are not the old layout")
 	}
 }
 

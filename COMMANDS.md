@@ -25,8 +25,7 @@ else is executed.
 |---|---|---|
 | `sh -c 'command -v <tool> >/dev/null 2>&1'` for `pvesh`, `vzdump` | start of the job | tools present |
 | `uname -n` | start of the job | name of the connected node |
-| `pvesh get /pools --poolid <pool> --output-format json` | `pool=<pool>` | VMs and CTs of the pool |
-| `pvesh get /cluster/resources --type vm --output-format json` | once per job (cached 15 s) | VM/CT list for `all`, and the type, name, node and pool of each |
+| `pvesh get /cluster/resources --type vm --output-format json` | once per job (cached 15 s) | the type, name, node and pool of each |
 | `pvesh get /version --output-format json`, `pvesm status --storage plakar`, `cat -- /usr/share/plakar-pve-provider/protocol` | a QEMU VM is selected | PVE 8.4 or later, provider storage active, same protocol as the provider |
 | `pvesm status --storage <fleecing_storage>`, or `cat -- /etc/vzdump.conf` without it | a QEMU VM is selected | fleecing storage active, or whether the node defaults enable fleecing |
 | `cat -- /etc/pve/qemu-server/<vmid>.conf` | each QEMU VM | disks to back up, and the boot disk storage used for fleecing when nothing else gives one |

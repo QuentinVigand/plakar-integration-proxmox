@@ -92,7 +92,7 @@
     },
     "vmid": {
       "type": "integer",
-      "description": "VM/CT to restore from the snapshot, required at restore time",
+      "description": "Only for snapshots made with the old layout (/lxc, /qemu): VM/CT to restore. Ignored otherwise",
       "minimum": 1
     },
     "start_on_restore": {
@@ -107,7 +107,7 @@
     },
     "unique": {
       "type": "boolean",
-      "description": "Give the restored VM/CT a new identity (random MAC addresses, and a new SMBIOS UUID for QEMU). Defaults to true when newid is set, false otherwise."
+      "description": "Give the restored VM/CT a new identity (random MAC addresses, and a new SMBIOS UUID for QEMU). Ignored when newid is used"
     },
     "storage": {
       "type": "string",

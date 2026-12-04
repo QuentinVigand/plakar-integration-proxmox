@@ -21,9 +21,7 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
 	"path"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -36,15 +34,9 @@ import (
 )
 
 type ProxmoxImporter struct {
-	cfg       *proxmox.Config
-	client    *proxmox.Client
-	selection selection
-}
-
-type selection struct {
-	vmid *int
-	pool string
-	all  bool
+	cfg    *proxmox.Config
+	client *proxmox.Client
+	vmid   int
 }
 
 const protocolName = "proxmox+backup"
@@ -61,7 +53,7 @@ func NewProxmoxImporter(ctx context.Context, opts *connectors.Options, name stri
 		return nil, err
 	}
 
-	selection, err := parseSelection(config)
+	vmid, err := parseVMID(config)
 	if err != nil {
 		return nil, err
 	}
@@ -72,9 +64,9 @@ func NewProxmoxImporter(ctx context.Context, opts *connectors.Options, name stri
 	}
 
 	return &ProxmoxImporter{
-		cfg:       cfg,
-		client:    client,
-		selection: selection,
+		cfg:    cfg,
+		client: client,
+		vmid:   vmid,
 	}, nil
 }
 
@@ -104,53 +96,11 @@ func (p *ProxmoxImporter) Import(ctx context.Context, records chan<- *connectors
 		return err
 	}
 
-	vmids, err := p.resolveVMIDs(ctx)
-	if err != nil {
-		return err
-	}
-	if len(vmids) == 0 {
-		return fmt.Errorf("no VM/CT found for selection")
-	}
-	if err := p.checkProvider(ctx, vmids); err != nil {
+	if err := p.checkProvider(ctx); err != nil {
 		return err
 	}
 
-	var (
-		succeeded int
-		failed    int
-		lastErr   error
-	)
-
-	for _, vmid := range vmids {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		if err := p.importVM(ctx, records, vmid); err != nil {
-			if ctx.Err() != nil {
-				return err
-			}
-
-			failed++
-			lastErr = err
-			log.Printf("backup of vmid %d failed: %v", vmid, err)
-
-			failure := connectors.NewError(vmFailurePath(vmid), err)
-			if emitErr := p.emitRecord(ctx, records, failure); emitErr != nil {
-				return emitErr
-			}
-			continue
-		}
-		succeeded++
-	}
-
-	if succeeded == 0 {
-		return fmt.Errorf("all %d VM/CT backup(s) failed, last error: %w", failed, lastErr)
-	}
-	if failed > 0 {
-		log.Printf("%d of %d VM/CT failed to back up", failed, failed+succeeded)
-	}
-	return nil
+	return p.importVM(ctx, records, p.vmid)
 }
 
 func (p *ProxmoxImporter) Close(ctx context.Context) error {
@@ -163,13 +113,8 @@ func (p *ProxmoxImporter) importVM(ctx context.Context, records chan<- *connecto
 		return err
 	}
 
-	vmName, err := p.client.VMName(ctx, vmid)
-	if err != nil {
-		return err
-	}
-
 	if vmType == "qemu" {
-		return p.importVMProvider(ctx, records, vmid, vmName)
+		return p.importVMProvider(ctx, records, vmid)
 	}
 
 	configData, err := p.client.ReadLXCConfig(ctx, vmid)
@@ -181,29 +126,27 @@ func (p *ProxmoxImporter) importVM(ctx context.Context, records chan<- *connecto
 		return err
 	}
 
-	record, archiveName := p.buildBackupRecord(ctx, vmid, vmName)
+	record, archiveName := p.buildBackupRecord(ctx, vmid)
 	if err := p.emitRecord(ctx, records, record); err != nil {
 		return err
 	}
-	if err := p.emitSidecar(ctx, records, vmid, vmName, proxmox.SidecarFilename(archiveName, proxmox.SidecarLXC), configData); err != nil {
+	if err := p.emitSidecar(ctx, records, proxmox.SidecarFilename(archiveName, proxmox.SidecarLXC), configData); err != nil {
 		return err
 	}
 	if pool == "" {
 		return nil
 	}
-	return p.emitSidecar(ctx, records, vmid, vmName, proxmox.SidecarFilename(archiveName, proxmox.SidecarPool), []byte(pool))
+	return p.emitSidecar(ctx, records, proxmox.SidecarFilename(archiveName, proxmox.SidecarPool), []byte(pool))
 }
 
-func (p *ProxmoxImporter) checkProvider(ctx context.Context, vmids []int) error {
-	for _, vmid := range vmids {
-		if vmType, err := p.client.VMType(ctx, vmid); err == nil && vmType == "qemu" {
-			return p.client.CheckProvider(ctx)
-		}
+func (p *ProxmoxImporter) checkProvider(ctx context.Context) error {
+	if vmType, err := p.client.VMType(ctx, p.vmid); err == nil && vmType == "qemu" {
+		return p.client.CheckProvider(ctx)
 	}
 	return nil
 }
 
-func (p *ProxmoxImporter) importVMProvider(ctx context.Context, records chan<- *connectors.Record, vmid int, vmName string) error {
+func (p *ProxmoxImporter) importVMProvider(ctx context.Context, records chan<- *connectors.Record, vmid int) error {
 	pool, err := p.client.VMPool(ctx, vmid)
 	if err != nil {
 		return err
@@ -217,10 +160,9 @@ func (p *ProxmoxImporter) importVMProvider(ctx context.Context, records chan<- *
 		return fmt.Errorf("qemu %d has no disk to back up", vmid)
 	}
 
-	dir := buildBackupSnapshotPath("qemu", vmid, vmName, "")
 	recs := p.client.ProviderBackup(ctx, vmid, pool, devices)
 	for i, rec := range recs {
-		if err := p.emitRecord(ctx, records, newRecord(path.Join(dir, rec.File), -1, rec.Reader)); err != nil {
+		if err := p.emitRecord(ctx, records, newRecord(path.Join("/", rec.File), -1, rec.Reader)); err != nil {
 			for _, rest := range recs[i+1:] {
 				_ = rest.Reader.Close()
 			}
@@ -230,22 +172,11 @@ func (p *ProxmoxImporter) importVMProvider(ctx context.Context, records chan<- *
 	return nil
 }
 
-func (p *ProxmoxImporter) resolveVMIDs(ctx context.Context) ([]int, error) {
-	switch {
-	case p.selection.vmid != nil:
-		return []int{*p.selection.vmid}, nil
-	case p.selection.pool != "":
-		return p.client.ListPoolVMIDs(ctx, p.selection.pool)
-	default:
-		return p.client.ListAllVMIDs(ctx)
-	}
-}
-
-func (p *ProxmoxImporter) buildBackupRecord(ctx context.Context, vmid int, vmName string) (*connectors.Record, string) {
+func (p *ProxmoxImporter) buildBackupRecord(ctx context.Context, vmid int) (*connectors.Record, string) {
 	archiveName, reader := p.client.BackupLXCStream(ctx, vmid)
 
 	return &connectors.Record{
-		Pathname: buildBackupSnapshotPath("lxc", vmid, vmName, archiveName),
+		Pathname: path.Join("/", archiveName),
 		FileInfo: objects.FileInfo{
 			Lname:    archiveName,
 			Lsize:    -1,
@@ -257,8 +188,8 @@ func (p *ProxmoxImporter) buildBackupRecord(ctx context.Context, vmid int, vmNam
 	}, archiveName
 }
 
-func (p *ProxmoxImporter) emitSidecar(ctx context.Context, records chan<- *connectors.Record, vmid int, vmName, name string, data []byte) error {
-	return p.emitRecord(ctx, records, newRecord(buildBackupSnapshotPath("lxc", vmid, vmName, name), int64(len(data)), io.NopCloser(bytes.NewReader(data))))
+func (p *ProxmoxImporter) emitSidecar(ctx context.Context, records chan<- *connectors.Record, name string, data []byte) error {
+	return p.emitRecord(ctx, records, newRecord(path.Join("/", name), int64(len(data)), io.NopCloser(bytes.NewReader(data))))
 }
 
 func newRecord(pathname string, size int64, reader io.ReadCloser) *connectors.Record {
@@ -285,78 +216,20 @@ func (p *ProxmoxImporter) emitRecord(ctx context.Context, records chan<- *connec
 	return nil
 }
 
-func vmFailurePath(vmid int) string {
-	return "/" + strconv.Itoa(vmid)
-}
-
-func buildBackupSnapshotPath(vmType string, vmid int, vmName, filename string) string {
-	return path.Join("/", vmType, buildBackupSnapshotDir(vmid, vmName), filename)
-}
-
-func buildBackupSnapshotDir(vmid int, vmName string) string {
-	name := sanitizeSnapshotDirComponent(vmName)
-	if name == "" {
-		name = "unnamed"
-	}
-	return fmt.Sprintf("%d_%s", vmid, name)
-}
-
-var unsafeDirChars = regexp.MustCompile(`[^A-Za-z0-9.-]+`)
-
-func sanitizeSnapshotDirComponent(value string) string {
-	return strings.Trim(unsafeDirChars.ReplaceAllString(strings.TrimSpace(value), "_"), "._-")
-}
-
-func parseSelection(config map[string]string) (selection, error) {
-	var sel selection
-
-	if vmidStr, ok := config["vmid"]; ok {
-		vmidStr = strings.TrimSpace(vmidStr)
-		if vmidStr != "" {
-			vmid, err := strconv.Atoi(vmidStr)
-			if err != nil {
-				return sel, fmt.Errorf("invalid vmid: %s", vmidStr)
-			}
-			sel.vmid = &vmid
+func parseVMID(config map[string]string) (int, error) {
+	for _, key := range []string{"pool", "all"} {
+		if _, ok := config[key]; ok {
+			return 0, fmt.Errorf("option %q is no longer supported: back up one VM/CT per snapshot with vmid", key)
 		}
 	}
 
-	if pool, ok := config["pool"]; ok {
-		pool = strings.TrimSpace(pool)
-		if pool != "" {
-			sel.pool = pool
-		}
+	vmidStr := strings.TrimSpace(config["vmid"])
+	if vmidStr == "" {
+		return 0, fmt.Errorf("missing vmid: set vmid=<id> to choose the VM/CT to back up")
 	}
-
-	if all, ok := config["all"]; ok {
-		all = strings.TrimSpace(all)
-		sel.all = true
-		if all != "" {
-			parsed, err := strconv.ParseBool(all)
-			if err != nil {
-				return sel, fmt.Errorf("invalid all value: %s", all)
-			}
-			sel.all = parsed
-		}
+	vmid, err := strconv.Atoi(vmidStr)
+	if err != nil || vmid <= 0 {
+		return 0, fmt.Errorf("invalid vmid: %s", vmidStr)
 	}
-
-	setCount := 0
-	if sel.vmid != nil {
-		setCount++
-	}
-	if sel.pool != "" {
-		setCount++
-	}
-	if sel.all {
-		setCount++
-	}
-
-	if setCount == 0 {
-		return sel, fmt.Errorf("missing backup selection: set one of vmid, pool or all=true")
-	}
-	if setCount > 1 {
-		return sel, fmt.Errorf("backup selection must specify only one of vmid, pool or all")
-	}
-
-	return sel, nil
+	return vmid, nil
 }

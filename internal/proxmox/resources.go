@@ -20,8 +20,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
-	"sort"
 	"strings"
 	"time"
 )
@@ -38,16 +36,7 @@ type vmResource struct {
 }
 
 type poolResponse struct {
-	PoolID  string       `json:"poolid"`
-	Members []vmResource `json:"members"`
-}
-
-func (c *Client) ListAllVMIDs(ctx context.Context) ([]int, error) {
-	resources, err := c.listResources(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return filterVMIDs(resources, c.cfg.Node, false), nil
+	PoolID string `json:"poolid"`
 }
 
 func (c *Client) VMType(ctx context.Context, vmid int) (string, error) {
@@ -64,14 +53,6 @@ func (c *Client) VMPool(ctx context.Context, vmid int) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(res.Pool), nil
-}
-
-func (c *Client) VMName(ctx context.Context, vmid int) (string, error) {
-	res, err := c.vmResourceByID(ctx, vmid)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(res.Name), nil
 }
 
 func (c *Client) PoolExists(ctx context.Context, pool string) (bool, error) {
@@ -94,51 +75,6 @@ func (c *Client) PoolExists(ctx context.Context, pool string) (bool, error) {
 		}
 	}
 	return false, nil
-}
-
-func (c *Client) ListPoolVMIDs(ctx context.Context, pool string) ([]int, error) {
-	stdout, err := c.runPvesh(ctx, "pvesh get pool failed", "get", "/pools", "--poolid", pool, "--output-format", "json")
-	if err != nil {
-		return nil, err
-	}
-
-	var pools []poolResponse
-	if err := json.Unmarshal([]byte(stdout), &pools); err != nil {
-		return nil, fmt.Errorf("failed to parse pool response: %w", err)
-	}
-	if len(pools) != 1 {
-		return nil, fmt.Errorf("pool %s not found", pool)
-	}
-	return filterVMIDs(pools[0].Members, c.cfg.Node, true), nil
-}
-
-func filterVMIDs(resources []vmResource, node string, warnOtherNodes bool) []int {
-	set := make(map[int]struct{})
-
-	for _, item := range resources {
-		if item.Type != "qemu" && item.Type != "lxc" {
-			continue
-		}
-		if node != "" && item.Node != node {
-			if warnOtherNodes {
-				log.Printf("skipping %s %d: it runs on node %q, back it up from that node", item.Type, item.VMID, item.Node)
-			}
-			continue
-		}
-		if strings.EqualFold(strings.TrimSpace(item.Status), "unknown") {
-			log.Printf("skipping %s %d on node %q: the cluster reports its status as unknown (node unreachable?)",
-				item.Type, item.VMID, item.Node)
-			continue
-		}
-		set[item.VMID] = struct{}{}
-	}
-
-	vmids := make([]int, 0, len(set))
-	for vmid := range set {
-		vmids = append(vmids, vmid)
-	}
-	sort.Ints(vmids)
-	return vmids
 }
 
 func (c *Client) vmResourceByID(ctx context.Context, vmid int) (vmResource, error) {
