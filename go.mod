@@ -3,7 +3,7 @@ module github.com/gillesdubois/plakar-integration-proxmox
 go 1.27.3
 
 require (
-	github.com/PlakarKorp/integration-sdk v1.1.5
+	github.com/PlakarKorp/integration-sdk v1.1.7
 	github.com/dustin/go-humanize v1.0.1
 	github.com/google/uuid v1.6.0
 	github.com/skeema/knownhosts v1.3.3
